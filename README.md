@@ -8,7 +8,7 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 | Day | Date | Paper | Folder | Result |
 |---|---|---|---|---|
 | 1 | 2026-12-01 | [Attention Is All You Need](https://arxiv.org/abs/1706.03762) (Vaswani et al., 2017) | [Attention_is_All_You_Need](Attention_is_All_You_Need/) | Test BLEU **33.41** on Multi30k De→En |
-| 2 | 2026-12-02 | [Long Short-Term Memory](https://doi.org/10.1162/neco.1997.9.8.1735) (Hochreiter & Schmidhuber, 1997) | [LongShortTermMemory](LongShortTermMemory/) | In progress: adding problem learned at T = 20, not yet at T = 100 |
+| 2 | 2026-12-02 | [Long Short-Term Memory](https://doi.org/10.1162/neco.1997.9.8.1735) (Hochreiter & Schmidhuber, 1997) | [LongShortTermMemory](LongShortTermMemory/) | Adding problem learned at T = 20 |
 
 ## Repository layout
 
