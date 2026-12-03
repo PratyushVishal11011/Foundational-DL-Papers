@@ -9,6 +9,7 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 |---|---|---|---|---|
 | 1 | 2026-12-01 | [Attention Is All You Need](https://arxiv.org/abs/1706.03762) (Vaswani et al., 2017) | [Attention_is_All_You_Need](Attention_is_All_You_Need/) | Test BLEU **33.41** on Multi30k De→En |
 | 2 | 2026-12-02 | [Long Short-Term Memory](https://doi.org/10.1162/neco.1997.9.8.1735) (Hochreiter & Schmidhuber, 1997) | [LongShortTermMemory](LongShortTermMemory/) | Adding problem learned at T = 20 |
+| 3 | 2026-12-03 | [Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation](https://arxiv.org/abs/1406.1078) (Cho et al., 2014) | [Gated_Recurrence_Unit](Gated_Recurrence_Unit/) | In progress: trained on Multi30k De→En (validation loss 2.611), test BLEU not measured yet |
 
 ## Repository layout
 
@@ -20,8 +21,11 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 │   ├── main.ipynb              # implementation, training, evaluation
 │   ├── data/                   # Multi30k + trained tokenizer (created by the notebook)
 │   └── checkpoints/            # best model checkpoint (created by the notebook)
-└── LongShortTermMemory/
-    └── main.ipynb              # 1997 LSTM, adding-problem data, training, evaluation
+├── LongShortTermMemory/
+│   └── main.ipynb              # 1997 LSTM, adding-problem data, training, evaluation
+└── Gated_Recurrence_Unit/
+    ├── main.ipynb              # GRU, RNN encoder–decoder, training on Multi30k
+    └── checkpoints/            # best model checkpoint (created by the notebook)
 ```
 
 ## Setup
@@ -135,3 +139,50 @@ For reference, always predicting 0.5 gets about 15% correct (MSE ≈ 0.042). The
 - Mini-batches of 32 instead of online learning (one sequence per update).
 - Training stops at ≥ 99% correct on fresh sequences, instead of the paper's rule (average training error below 0.01 and the last 2,000 training sequences all correct).
 - The truncated gradient is computed with autograd and `.detach()`, not with the paper's RTRL-style update equations.
+
+---
+
+## Day 3: GRU and the RNN Encoder–Decoder (2014)
+
+The paper that introduced the gated recurrent unit (GRU) and the RNN encoder–decoder: one GRU reads the source sentence into a single fixed-size vector `c`, and a second GRU generates the translation from it. It is trained on the same Multi30k De→En data and tokenizer as Day 1, so the result can be compared directly with the Transformer. **Status: in progress.**
+
+### What's implemented
+| Component | Paper section |
+|---|---|
+| GRU cell written from scratch: reset gate `r`, update gate `z`, candidate `h̃ = tanh(Wx + U(r ⊙ h))`, new state `h = z ⊙ h_prev + (1 − z) ⊙ h̃` | 2.3 |
+| Encoder: a GRU over the source embeddings, summary `c = tanh(V h_N)`; padding steps leave the hidden state unchanged | 2.2 |
+| Decoder: initial state `h'_0 = tanh(V' c)`; `c` is fed into the GRU at every step; the output layer sees `[h_t, y_{t−1}, c]` | 2.2 |
+| Training with teacher forcing and cross-entropy (padding ignored) | 2.2 |
+
+### Checks on the model
+On a toy model (vocabulary 20, embedding 6, hidden 8, 1,756 parameters):
+- The untrained loss is close to ln(vocabulary) (3.101 against 2.996).
+- The decoder only looks backwards: changing target word 3 leaves the predictions for steps 0–2 unchanged.
+- The source sentence affects the prediction, so `c` reaches the decoder.
+- It memorises 4 random sentence pairs: loss 3.06 → 0.0003 in 300 Adam steps.
+
+### Setup used
+| | |
+|---|---|
+| Dataset | Multi30k De→En (29,000 train / 1,014 validation / 1,000 test pairs), as on Day 1 |
+| Tokenizer | Day 1's shared BPE tokenizer, 8,000 tokens (reused, not retrained) |
+| Model | Embedding 256, hidden 512, one GRU layer each in encoder and decoder (18.02M parameters) |
+| Training | Adam (lr 1e-3), batch size 128, gradient clipping at 1.0, 5 epochs, best validation checkpoint kept |
+| Hardware | Apple Silicon GPU (`mps`) |
+
+### Results so far
+| Metric | Value |
+|---|---|
+| Best validation loss (epoch 4 of 5) | 2.611 (perplexity 13.6) |
+| Test BLEU | not measured yet |
+
+This validation loss is not comparable to Day 1's 3.142, which included label smoothing. Test BLEU is the comparison to make.
+
+### Differences from the paper
+- Multi30k De→En instead of WMT'14 English→French. The paper used the model mainly to score phrase pairs inside a phrase-based translation system; here it translates on its own.
+- BPE subwords (8,000 shared) instead of word-level vocabularies.
+- Smaller model: hidden size 512 instead of 1,000, embedding 256 instead of 100.
+- A plain linear output layer instead of the paper's maxout layer.
+- Adam instead of Adadelta.
+- PyTorch's default weight initialization instead of the paper's.
+- Gradient clipping added.
