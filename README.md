@@ -10,6 +10,7 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 | 1 | 2026-12-01 | [Attention Is All You Need](https://arxiv.org/abs/1706.03762) (Vaswani et al., 2017) | [Attention_is_All_You_Need](Attention_is_All_You_Need/) | Test BLEU **33.41** on Multi30k De→En |
 | 2 | 2026-12-02 | [Long Short-Term Memory](https://doi.org/10.1162/neco.1997.9.8.1735) (Hochreiter & Schmidhuber, 1997) | [LongShortTermMemory](LongShortTermMemory/) | Adding problem learned at T = 20 |
 | 3 | 2026-12-03 | [Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation](https://arxiv.org/abs/1406.1078) (Cho et al., 2014) | [Gated_Recurrence_Unit](Gated_Recurrence_Unit/) | In progress: trained on Multi30k De→En (validation loss 2.611), test BLEU not measured yet |
+| 4 | 2026-12-04 | [Language Models are Unsupervised Multitask Learners](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (Radford et al., 2019), GPT-2 | [GPT](GPT/) | In progress: GPT-2 small built and checked at initialization (124,439,808 parameters); not trained yet |
 
 ## Repository layout
 
@@ -23,9 +24,12 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 │   └── checkpoints/            # best model checkpoint (created by the notebook)
 ├── LongShortTermMemory/
 │   └── main.ipynb              # 1997 LSTM, adding-problem data, training, evaluation
-└── Gated_Recurrence_Unit/
-    ├── main.ipynb              # GRU, RNN encoder–decoder, training on Multi30k
-    └── checkpoints/            # best model checkpoint (created by the notebook)
+├── Gated_Recurrence_Unit/
+│   ├── main.ipynb              # GRU, RNN encoder–decoder, training on Multi30k
+│   └── checkpoints/            # best model checkpoint (created by the notebook)
+└── GPT/
+    ├── config.py               # GPTConfig: block size, vocabulary, layers, heads, width
+    └── gpt2_paper.ipynb        # GPT-2 model, weight tying, GPT-2 initialization, checks
 ```
 
 ## Setup
@@ -33,7 +37,7 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install torch numpy datasets tokenizers sacrebleu jupyter
+pip install torch numpy datasets tokenizers sacrebleu jupyter transformers
 ```
 
 Training runs on Apple Silicon (`mps`), CUDA, or CPU.
@@ -186,3 +190,43 @@ This validation loss is not comparable to Day 1's 3.142, which included label sm
 - Adam instead of Adadelta.
 - PyTorch's default weight initialization instead of the paper's.
 - Gradient clipping added.
+
+---
+
+## Day 4: GPT-2 (2019)
+
+GPT-2 is a decoder-only Transformer trained to predict the next token: no encoder and no cross-attention, just a stack of masked self-attention blocks. This day builds the GPT-2 small model and checks it at initialization. **Status: in progress (not trained yet).**
+
+The notebook imports `GPTConfig` from `GPT/config.py` as `GPT.config`, so it is run with the repository root as the working directory.
+
+### What's implemented
+| Component | Notes |
+|---|---|
+| Causal multi-head self-attention | One linear layer for q, k and v; a lower-triangular mask so each token only sees earlier tokens |
+| MLP | 4× expansion with the tanh-approximated GELU |
+| Pre-norm Transformer block | LayerNorm at the start of each sub-block (`x + attn(ln_1(x))`, `x + mlp(ln_2(x))`), as in GPT-2; Day 1's Transformer normalised after the residual add |
+| Full model | Learned token and position embeddings, 12 blocks, a final LayerNorm, and an output head without bias |
+| Weight tying | The token embedding and the output head share one 50,257 × 768 matrix |
+| GPT-2 initialization | Weights from N(0, 0.02), biases zero; the two projections that write into the residual stream (`attn.c_proj`, `mlp.c_proj`) scaled by 1/√N with N = 2 × n_layer |
+| Cross-entropy loss on next-token prediction | Computed when targets are passed |
+| Loader for OpenAI's released weights (`from_pretrained`) | Copies the Hugging Face GPT-2 checkpoints into this model, transposing their Conv1D weights; written but not run yet |
+
+### Checks on the model
+With the GPT-2 small configuration (12 layers, 12 heads, 768 dimensions, context 1,024, vocabulary 50,257):
+
+| Check | Result |
+|---|---|
+| Parameter count (weight tying counted once) | **124,439,808**; untied it would be 163,037,184 |
+| Initial weight spread (embeddings, `c_attn`, `c_fc`) | std 0.0200 (target 0.02) |
+| Initial weight spread (residual projections) | std 0.00408 (target 0.02 / √24 = 0.00408) |
+| Loss at initialization on random tokens | 11.172, close to ln(50,257) = 10.825 |
+
+The initial loss sits slightly above ln(vocabulary) because the tied std-0.02 weights make the logits not perfectly flat.
+
+### Differences from the paper
+- Only the smallest configuration is built and checked. The paper's Table 2 lists it as 117M parameters; the released configuration counts 124M.
+- Not trained: no WebText data, training loop or evaluation yet.
+- No dropout layers.
+- The residual scaling uses N = 2 × n_layer (attention and MLP each count as one residual layer); the paper only says "the number of residual layers".
+
+Note: This paper was implemented with reference to Andrej Karpathy's video on building GPT-2 from scratch.
