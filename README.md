@@ -11,6 +11,7 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 | 2 | 2026-12-02 | [Long Short-Term Memory](https://doi.org/10.1162/neco.1997.9.8.1735) (Hochreiter & Schmidhuber, 1997) | [LongShortTermMemory](LongShortTermMemory/) | Adding problem learned at T = 20 |
 | 3 | 2026-12-03 | [Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation](https://arxiv.org/abs/1406.1078) (Cho et al., 2014) | [Gated_Recurrence_Unit](Gated_Recurrence_Unit/) | In progress: trained on Multi30k De→En (validation loss 2.611), test BLEU not measured yet |
 | 4 | 2026-12-04 | [Language Models are Unsupervised Multitask Learners](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (Radford et al., 2019), GPT-2 | [GPT](GPT/) | In progress: GPT-2 small built and checked at initialization (124,439,808 parameters); not trained yet |
+| 5 | 2026-12-05 | [Efficient Estimation of Word Representations in Vector Space](https://arxiv.org/abs/1301.3781) (Mikolov et al., 2013), word2vec | [word2vec](word2vec/) | Analogy test on text8 after 1 epoch: skip-gram **15.7%**, CBOW 2.1% (CBOW undertrained, see below) |
 
 ## Repository layout
 
@@ -27,9 +28,13 @@ Each paper gets its own folder with the paper PDF and a notebook that builds the
 ├── Gated_Recurrence_Unit/
 │   ├── main.ipynb              # GRU, RNN encoder–decoder, training on Multi30k
 │   └── checkpoints/            # best model checkpoint (created by the notebook)
-└── GPT/
-    ├── config.py               # GPTConfig: block size, vocabulary, layers, heads, width
-    └── gpt2_paper.ipynb        # GPT-2 model, weight tying, GPT-2 initialization, checks
+├── GPT/
+│   ├── config.py               # GPTConfig: block size, vocabulary, layers, heads, width
+│   └── gpt2_paper.ipynb        # GPT-2 model, weight tying, GPT-2 initialization, checks
+└── word2vec/
+    ├── main.ipynb              # Huffman tree, CBOW, skip-gram, training, analogy evaluation
+    ├── data/                   # text8 + analogy questions (downloaded by the notebook)
+    └── checkpoints/            # trained word vectors (created by the notebook)
 ```
 
 ## Setup
@@ -230,3 +235,75 @@ The initial loss sits slightly above ln(vocabulary) because the tied std-0.02 we
 - The residual scaling uses N = 2 × n_layer (attention and MLP each count as one residual layer); the paper only says "the number of residual layers".
 
 Note: This paper was implemented with reference to Andrej Karpathy's video on building GPT-2 from scratch.
+
+---
+
+## Day 5: word2vec, CBOW and skip-gram (2013)
+
+The first word2vec paper: two log-linear models that learn word vectors by predicting words from their neighbours, with no hidden layer. **CBOW** averages the vectors of the surrounding words to predict the middle one; **skip-gram** uses the middle word to predict each surrounding word. Both use the paper's output layer, a hierarchical softmax over a Huffman tree. Only this first paper is implemented (no negative sampling or subsampling, which come from the follow-up paper).
+
+### What's implemented
+| Component | Paper section |
+|---|---|
+| Vocabulary of words seen at least 5 times, ids sorted by frequency | — |
+| Huffman tree over the vocabulary: a path of internal nodes and a left/right code for every word | 2.1 |
+| Hierarchical softmax: `log p(w \| h) = Σ log σ(±u_n · h)` along the word's path, one vector per internal node | 2.1 |
+| CBOW: the average of the 4 previous and 4 following word vectors predicts the middle word | 3.1 |
+| Skip-gram: for each word, a window R drawn from 1 to C, and the word predicts each of the R words on either side | 3.2 |
+| Training with a learning rate that decreases linearly to almost zero | 4 |
+| Nearest neighbours by cosine similarity | — |
+| The semantic–syntactic analogy test (19,544 questions, `b − a + c`, exact match only, 30,000 most frequent words) | 4.1 |
+
+### Checks on the model
+| Check | Result |
+|---|---|
+| Kraft sum over the Huffman codes, Σ 2^(−length) | 1.000000, so the tree is a full binary tree |
+| Code lengths | "the" 4, "king" 11, "queen" 13, "anarchism" 16, longest 22 |
+| Average path length per token | 10.65 decisions, against 16.12 for a balanced tree and 71,290 scores for a full softmax |
+| Σ p(w \| h) over all 71,290 words, random node vectors | 1.000000 |
+| Initial loss (node vectors start at zero, so every step is 50/50) | 7.416, equal to average code length × ln 2 = 7.416; ln V = 11.175 |
+| CBOW window offsets on a toy corpus | exactly −4…−1, +1…+4 |
+| Skip-gram distances 1–5 on a toy corpus | 0.333 / 0.267 / 0.200 / 0.133 / 0.067, matching the expected weighting from the random window |
+| Fitting one fixed batch of 256 examples | CBOW 7.50 → 0.000; skip-gram 6.99 → 0.81 (one centre word appears with several different context words, so it cannot reach 0) |
+
+### Setup used
+| | |
+|---|---|
+| Corpus | text8 (first 100 MB of cleaned English Wikipedia): 17,005,207 tokens; 16,718,844 after removing rare words |
+| Vocabulary | 71,290 words (count ≥ 5) |
+| Model | 100-dimensional vectors, 14,257,900 parameters per model |
+| Windows | CBOW 4 + 4 words; skip-gram C = 5 (about 6 pairs per word, 100M pairs per epoch) |
+| Training | Adam (lr 1e-3, decaying linearly), batch size 4,096, 1 epoch each |
+| Hardware | Apple Silicon GPU (`mps`): CBOW 4,082 steps in 2.6 min, skip-gram 24,496 steps in 14.8 min |
+
+### Results
+Analogy accuracy (exact match, 12,268 of the 19,544 questions use only the 30,000 most frequent text8 words):
+
+| | Semantic | Syntactic | Total |
+|---|---|---|---|
+| Random vectors | 0.0% | 0.0% | 0.0% |
+| CBOW | 2.7% | 1.8% | 2.1% |
+| Skip-gram | 12.6% | 17.2% | **15.7%** |
+
+Best sections for skip-gram: family 45.8%, comparatives 29.0%, plurals 25.7%, nationality adjectives 21.5%.
+
+**CBOW is undertrained in this comparison.** Both models trained for one epoch, but CBOW has one example per word and skip-gram about six, so CBOW took 4,082 optimizer steps against skip-gram's 24,496. With Adam each step moves a weight by about the learning rate at most, so CBOW's vectors had about a sixth of the room to move. A run with equal steps (6 CBOW epochs) was not done, so these numbers do not show that CBOW is worse in general; the paper reports CBOW ahead on syntactic questions.
+
+Nearest neighbours show the two models' different character:
+
+| Word | CBOW | Skip-gram |
+|---|---|---|
+| france | spain, russia, italy, germany, poland | spain, portugal, italy, belgium, sweden |
+| king | queen, prince, princess, lady, emperor | prince, iii, queen, henry, vii |
+| computer | network, programming, digital, video, portable | hardware, digital, graphics, mainframe, computing |
+| blue | green, yellow, rdf, layered, purple | yellow, green, red, purple, black |
+
+Analogies (top answer first): *brother : sister :: son : ?* gives **daughter** for both models; *big : bigger :: small : ?* has **smaller** in the top 3 for both; *man : king :: woman : ?* has **queen** 4th for skip-gram.
+
+### Differences from the paper
+- text8 (17M words) instead of Google News (6B words); 100 dimensions instead of 300–1,000.
+- Skip-gram window C = 5 instead of 10.
+- Adam on mini-batches of 4,096 instead of SGD on one example at a time (learning rate 0.025) or Adagrad (used for the paper's distributed training). The linear decay is kept.
+- One epoch per model.
+- Initialization from the original C code (word vectors uniform in ±0.5/dim, node vectors zero); the paper does not state one.
+- text8 has no sentence boundaries, so windows run across sentences.
